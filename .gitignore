@@ -14,3 +14,6 @@ build/
 # Local agent/tool folders
 .claude-flow/
 .swarm/
+
+# Brainstorm mockups
+.superpowers/
