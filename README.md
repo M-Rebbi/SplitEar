@@ -4,6 +4,11 @@ A small macOS menu bar app that sends **each app's sound to the ear you choose**
 
 Other per-app audio tools (FineTune, SonicFlow, Fader) change each app's *volume*. SplitEar also lets you move each app **left or right**.
 
+<p align="center">
+  <img src="docs/menu-on.png" width="300" alt="SplitEar menu: Discord in the right ear, Spotify in the left">
+  <img src="docs/add-app-window.png" width="300" alt="Add App window">
+</p>
+
 ## Features
 
 - You choose which apps to control. Each one gets a **left ↔ right** slider and a **volume** slider.
