@@ -3,132 +3,175 @@ import os
 import Foundation
 import Combine
 
+/// Keeps one RouteEngine running for every app in the user's list that isn't
+/// neutral and is producing audio. The decisions come from `RoutePlanner`;
+/// this class applies them and owns the engines.
 @MainActor
 final class Router: ObservableObject {
-    // Bundle-ID prefixes. Helper processes (e.g. "com.google.Chrome.helper.Renderer")
-    // are where the sound actually comes from, so we match by prefix.
-    static let discordPrefixes = ["com.hnc.Discord"]
-    static let browserPrefixes = [
-        "com.google.Chrome", "com.apple.Safari", "com.apple.WebKit",
-        "company.thebrowser", "com.brave.Browser", "org.mozilla.firefox",
-        "com.microsoft.edgemac", "com.operasoftware",
-    ]
-
     @Published var enabled = false {
-        didSet { enabled ? restart(force: true) : stopAll() }
+        didSet {
+            guard enabled != oldValue else { return }
+            store.splitEnabled = enabled
+            enabled ? refresh(force: true) : stopAll()
+        }
     }
-    @Published var discordPan: Float = 1 { didSet { applyGains() } }   // right ear
-    @Published var browserPan: Float = -1 { didSet { applyGains() } }  // left ear
-    @Published var discordVolume: Float = 1 { didSet { applyGains() } }
-    @Published var browserVolume: Float = 1 { didSet { applyGains() } }
+    /// The user's list. The UI binds to `$router.routes[i].pan` / `.volume`.
+    @Published var routes: [AppRoute] = [] {
+        didSet { routesChanged(from: oldValue) }
+    }
+    /// Bundle IDs of routes whose app is currently playing sound.
+    @Published private(set) var playing: Set<String> = []
     @Published private(set) var status = "Off" {
-        didSet { Log.router.info("status: \(self.status, privacy: .public)") }
+        didSet {
+            if status != oldValue { Log.router.info("status: \(self.status, privacy: .public)") }
+        }
     }
 
-    // Debug launch arguments (read from UserDefaults' argument domain), e.g.
-    //   open SplitEar.app --args -SplitEarAutoEnable YES -SplitEarDebugProcess afplay
-    // AutoEnable turns splitting on at launch; DebugProcess routes processes whose
-    // executable name matches to the Browser (left) side, for testing without a browser.
-    private let debugProcess = UserDefaults.standard.string(forKey: "SplitEarDebugProcess")
-    private var statsTimer: Timer?
-
-    private let discord = RouteEngine(name: "Discord")
-    private let browser = RouteEngine(name: "Browser")
+    private let store = RouteStore()
     /// All Core Audio setup/teardown runs here, never on the main thread: the first
     /// tap triggers the system permission prompt, which blocks the calling thread.
     /// Being serial also keeps start/stop/logStats calls on an engine in order.
     private let engineQueue = DispatchQueue(label: "SplitEar.engines", qos: .userInitiated)
-    /// Bumped on every restart/stop so a late status update from an older run is ignored.
-    private var generation = 0
-
-    private var lastDiscord: [AudioObjectID] = []
-    private var lastBrowser: [AudioObjectID] = []
+    private var engines: [String: RouteEngine] = [:]
+    /// Process IDs each engine was last started with, by bundle ID.
+    private var running: [String: [AudioObjectID]] = [:]
     private var lastOutput = CA.unknown
-    private var pending: Task<Void, Never>?
+    /// Bumped on every refresh/stop so a late result from an older run is ignored.
+    private var generation = 0
+    private var lastError: String?
+    /// True from switching on until the first engine start finishes (it may wait on
+    /// the permission prompt).
+    private var isStarting = false
+    private var pendingRefresh: Task<Void, Never>?
+    private var pendingSave: Task<Void, Never>?
+    private var statsTimer: Timer?
 
     init() {
-        applyGains()
-        listen(kAudioHardwarePropertyProcessObjectList)   // apps start/stop playing
+        routes = store.load()   // didSet doesn't run in init, so this doesn't re-save
+        // Debug launch arguments, e.g.
+        //   open SplitEar.app --args -SplitEarAutoEnable YES -SplitEarDebugProcess afplay
+        // DebugProcess adds a temporary, unsaved route that taps processes with that
+        // executable name and sends them to the left ear (for testing without real apps).
+        let debugProcess = UserDefaults.standard.string(forKey: "SplitEarDebugProcess")
+        if let exe = debugProcess {
+            routes.append(AppRoute(bundleID: "debug.\(exe)", name: exe, appPath: "",
+                                   pan: -1, volume: 1, matchExecutable: exe))
+        }
+        listen(kAudioHardwarePropertyProcessObjectList)   // apps start/stop audio
         listen(kAudioHardwarePropertyDefaultOutputDevice) // headphones (dis)connected
 
         statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             // Scheduled on the main run loop, so we are already on the main actor.
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                let (d, b) = (self.discord, self.browser)
-                self.engineQueue.async { d.logStats(); b.logStats() }
-            }
+            MainActor.assumeIsolated { self?.tick() }
         }
-        Log.router.info("launched; debugProcess=\(self.debugProcess ?? "-", privacy: .public)")
-        if UserDefaults.standard.bool(forKey: "SplitEarAutoEnable") {
+        Log.router.info("launched; \(self.routes.count) routes; debugProcess=\(debugProcess ?? "-", privacy: .public)")
+        if store.splitEnabled || UserDefaults.standard.bool(forKey: "SplitEarAutoEnable") {
             // didSet does not fire for assignments inside init, so defer it.
             Task { @MainActor in self.enabled = true }
         }
+        updatePlaying()
     }
+
+    // MARK: - List editing
+
+    func add(bundleID: String, name: String, appPath: String) {
+        guard !routes.contains(where: { $0.bundleID == bundleID }) else { return }
+        routes.append(AppRoute(bundleID: bundleID, name: name, appPath: appPath))
+    }
+
+    func remove(bundleID: String) {
+        routes.removeAll { $0.bundleID == bundleID }
+    }
+
+    private func routesChanged(from old: [AppRoute]) {
+        for route in routes {
+            engines[route.bundleID]?.set(pan: route.pan, volume: route.volume)
+        }
+        scheduleSave()
+        // A slider move only needs new gains, unless it crossed neutral (tap or untap).
+        let activeBefore = Set(old.filter { !$0.isNeutral }.map(\.bundleID))
+        let activeNow = Set(routes.filter { !$0.isNeutral }.map(\.bundleID))
+        if activeBefore != activeNow || old.map(\.bundleID) != routes.map(\.bundleID) {
+            updatePlaying()
+            scheduleRefresh()
+        }
+    }
+
+    private func scheduleSave() {
+        pendingSave?.cancel()
+        pendingSave = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            store.save(routes)
+        }
+    }
+
+    // MARK: - Engines
 
     private func listen(_ selector: AudioObjectPropertySelector) {
         var addr = CA.address(selector)
         AudioObjectAddPropertyListenerBlock(CA.system, &addr, DispatchQueue.main) { [weak self] _, _ in
-            Task { @MainActor in self?.scheduleRestart() }
+            Task { @MainActor in self?.scheduleRefresh() }
         }
     }
 
-    private func applyGains() {
-        discord.set(pan: discordPan, volume: discordVolume)
-        browser.set(pan: browserPan, volume: browserVolume)
-    }
-
-    private func scheduleRestart() {
+    private func scheduleRefresh() {
         guard enabled else { return }
-        pending?.cancel()
-        pending = Task {
+        pendingRefresh?.cancel()
+        pendingRefresh = Task {
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled else { return }
-            restart(force: false)
+            refresh(force: false)
         }
     }
 
-    private func matching(_ procs: [AudioProcess], _ prefixes: [String], debugName: String? = nil) -> [AudioObjectID] {
-        procs.filter { p in
-            prefixes.contains { p.bundleID.hasPrefix($0) } || (debugName != nil && p.executable == debugName)
-        }
-        .map(\.objectID)
-        .sorted()
-    }
-
-    private func restart(force: Bool) {
+    private func refresh(force: Bool) {
+        guard enabled else { return }
         let output = CA.defaultOutputDevice()
         let procs = CA.audioProcesses()
-        let d = matching(procs, Self.discordPrefixes)
-        let b = matching(procs, Self.browserPrefixes, debugName: debugProcess)
-
-        // Rebuild only the engine whose inputs changed, so e.g. a new browser
-        // helper doesn't interrupt Discord. A new output device affects both.
-        let outputChanged = output != lastOutput
-        let restartDiscord = force || outputChanged || d != lastDiscord
-        let restartBrowser = force || outputChanged || b != lastBrowser
-        guard restartDiscord || restartBrowser else {
-            Log.router.debug("restart skipped: nothing changed")
+        let plan = RoutePlanner.plan(routes: routes, processes: procs, output: output,
+                                     running: running, lastOutput: lastOutput, force: force)
+        playing = plan.playing
+        lastOutput = output
+        guard !plan.start.isEmpty || !plan.stop.isEmpty else {
+            Log.router.debug("refresh: nothing to change")
+            updateStatus()
             return
         }
-        Log.router.info("restart(force: \(force)) discord=\(restartDiscord) browser=\(restartBrowser) output=\(output) — \(procs.count) audio processes:")
-        for p in procs {
-            let side = d.contains(p.objectID) ? "DISCORD" : b.contains(p.objectID) ? "BROWSER" : "-"
-            Log.router.info("  obj=\(p.objectID) pid=\(p.pid) runOut=\(p.isRunningOutput) \(side, privacy: .public) bundle=\(p.bundleID, privacy: .public) owner=\(p.ownerBundleID, privacy: .public) exe=\(p.executable, privacy: .public)")
+        Log.router.info("refresh(force: \(force)) output=\(output) start=\(plan.start.map(\.bundleID), privacy: .public) stop=\(plan.stop, privacy: .public)")
+        let routed = Set(plan.start.flatMap(\.processes))
+        for p in procs where routed.contains(p.objectID) {
+            Log.router.info("  obj=\(p.objectID) pid=\(p.pid) runOut=\(p.isRunningOutput) owner=\(p.ownerBundleID, privacy: .public) exe=\(p.executable, privacy: .public)")
         }
-        lastDiscord = d; lastBrowser = b; lastOutput = output
+
+        var toStop: [RouteEngine] = []
+        for id in plan.stop {
+            if let engine = engines.removeValue(forKey: id) { toStop.append(engine) }
+            running[id] = nil
+        }
+        var toStart: [(RouteEngine, EngineRequest)] = []
+        for request in plan.start {
+            guard let route = routes.first(where: { $0.bundleID == request.bundleID }) else { continue }
+            let engine = engines[request.bundleID] ?? RouteEngine(name: route.name)
+            engines[request.bundleID] = engine
+            engine.set(pan: route.pan, volume: route.volume)
+            running[request.bundleID] = request.processes
+            toStart.append((engine, request))
+        }
 
         generation += 1
         let gen = generation
-        if force { status = "Starting… (allow audio access if macOS asks)" }
-        let (discord, browser) = (self.discord, self.browser)
+        if force { isStarting = true; updateStatus() }
         engineQueue.async {
-            let discordError = restartDiscord ? Self.start(discord, d, output) : nil
-            let browserError = restartBrowser ? Self.start(browser, b, output) : nil
-            Task { @MainActor [weak self] in
-                self?.finishRestart(gen: gen, discord: d.count, browser: b.count,
-                                    discordError: discordError, browserError: browserError)
+            for engine in toStop { engine.stop() }
+            var failures: [(EngineRequest, String)] = []
+            for (engine, request) in toStart {
+                if let error = Self.start(engine, request.processes, output) {
+                    failures.append((request, error))
+                }
             }
+            let result = failures
+            Task { @MainActor [weak self] in self?.finishRefresh(gen: gen, failures: result) }
         }
     }
 
@@ -145,24 +188,55 @@ final class Router: ObservableObject {
         }
     }
 
-    private func finishRestart(gen: Int, discord: Int, browser: Int,
-                               discordError: String?, browserError: String?) {
+    private func finishRefresh(gen: Int, failures: [(EngineRequest, String)]) {
+        // A failed engine isn't running: forget its process set (unless a newer refresh
+        // already replaced it) so the next change retries it.
+        for (request, _) in failures where running[request.bundleID] == request.processes {
+            running[request.bundleID] = nil
+        }
         guard gen == generation, enabled else { return }   // superseded or switched off
-        // Forget a failed side's process set so the next process-list change retries it.
-        if discordError != nil { lastDiscord = [] }
-        if browserError != nil { lastBrowser = [] }
-        let errors = [discordError, browserError].compactMap { $0 }
-        status = errors.isEmpty
-            ? "On · Discord: \(discord) proc · Browser: \(browser) proc"
-            : errors.joined(separator: "\n")
+        isStarting = false
+        lastError = failures.isEmpty ? nil : failures.map(\.1).joined(separator: "\n")
+        updateStatus()
     }
 
     private func stopAll() {
-        pending?.cancel()
+        pendingRefresh?.cancel()
         generation += 1
-        let (discord, browser) = (self.discord, self.browser)
-        engineQueue.async { discord.stop(); browser.stop() }
-        lastDiscord = []; lastBrowser = []; lastOutput = CA.unknown
-        status = "Off"
+        let all = Array(engines.values)
+        engines = [:]
+        running = [:]
+        lastOutput = CA.unknown
+        lastError = nil
+        isStarting = false
+        engineQueue.async { all.forEach { $0.stop() } }
+        updateStatus()
+    }
+
+    // MARK: - Status
+
+    private func tick() {
+        let all = Array(engines.values)
+        engineQueue.async { all.forEach { $0.logStats() } }
+        updatePlaying()
+    }
+
+    private func updatePlaying() {
+        let plan = RoutePlanner.plan(routes: routes, processes: CA.audioProcesses(), output: lastOutput,
+                                     running: running, lastOutput: lastOutput, force: false)
+        if plan.playing != playing { playing = plan.playing }
+        updateStatus()
+    }
+
+    private func updateStatus() {
+        if !enabled {
+            status = "Off"
+        } else if isStarting {
+            status = "Starting… (allow audio access if macOS asks)"
+        } else if let lastError {
+            status = lastError
+        } else {
+            status = "On · \(playing.count) of \(routes.count) apps playing"
+        }
     }
 }

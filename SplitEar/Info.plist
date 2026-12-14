@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>Routes Discord and browser audio to separate ears.</string>
+	<string>Routes the apps you choose to separate ears.</string>
 </dict>
 </plist>
