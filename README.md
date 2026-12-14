@@ -1,8 +1,6 @@
 # SplitEar
 
-A small macOS menu bar app that sends **each app's sound to the ear you choose**. For example, a call in your right ear and music or a video in your left.
-
-Other per-app audio tools (FineTune, SonicFlow, Fader) change each app's *volume*. SplitEar also lets you move each app **left or right**.
+A small macOS menu bar app that sends **each app's sound to the ear you choose**. Put a call in your right ear and music in your left, or give any app its own left/right balance and volume.
 
 <p align="center">
   <img src="docs/menu-on.png" width="300" alt="SplitEar menu: Discord in the right ear, Spotify in the left">
@@ -126,6 +124,16 @@ afplay some-sound.aiff
 ```
 
 The log then shows the tapped level and the level of each output channel once per second.
+
+## Similar apps
+
+If you mainly need per-app volume, output switching or EQ, have a look at these free, open-source apps:
+
+- [FineTune](https://github.com/ronitsingh10/FineTune): per-app volume, multi-device output, audio routing and a 10-band EQ
+- [SonicFlow](https://github.com/altuzar/sonicflow): per-app volume
+- [Fader](https://github.com/pantafive/fader): per-app volume and one-click output switching
+
+SplitEar focuses on per-app left/right balance.
 
 ## License
 
