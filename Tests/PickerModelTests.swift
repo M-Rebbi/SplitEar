@@ -1,0 +1,47 @@
+import Foundation
+
+let pickerModelTests: [(String, () -> Void)] = [
+    ("testExcludesAddedAndSelf", testExcludesAddedAndSelf),
+    ("testPlayingFirstThenName", testPlayingFirstThenName),
+    ("testQueryFilters", testQueryFilters),
+    ("testSafariUnsupported", testSafariUnsupported),
+    ("testDedupes", testDedupes),
+]
+
+private func app(_ id: String, _ name: String) -> RunningAppInfo {
+    RunningAppInfo(bundleID: id, name: name, appPath: "/Applications/\(name).app")
+}
+
+private let selfID = "dev.splitear.SplitEar"
+
+private func candidates(_ running: [RunningAppInfo], added: Set<String> = [], playing: Set<String> = [],
+                        query: String = "") -> [PickerCandidate] {
+    PickerModel.candidates(running: running, added: added, playing: playing,
+                           ownBundleID: selfID, query: query)
+}
+
+func testExcludesAddedAndSelf() {
+    let c = candidates([app("a", "A"), app("b", "B"), app(selfID, "SplitEar")], added: ["a"])
+    check(c.map(\.id) == ["b"], "only b remains: \(c.map(\.id))")
+}
+
+func testPlayingFirstThenName() {
+    let c = candidates([app("zoom", "zoom"), app("arc", "Arc"), app("spotify", "spotify")], playing: ["spotify"])
+    check(c.map(\.id) == ["spotify", "arc", "zoom"], "playing first, then by name: \(c.map(\.id))")
+    check(c.first?.isPlaying == true, "spotify is marked playing")
+}
+
+func testQueryFilters() {
+    let c = candidates([app("zoom", "zoom"), app("spotify", "Spotify")], query: "SPO")
+    check(c.map(\.id) == ["spotify"], "case-insensitive name filter: \(c.map(\.id))")
+}
+
+func testSafariUnsupported() {
+    let c = candidates([app("com.apple.Safari", "Safari")])
+    check(c.count == 1 && c[0].isSupported == false, "Safari is listed but unsupported: \(c)")
+}
+
+func testDedupes() {
+    let c = candidates([app("a", "A"), app("a", "A")])
+    check(c.count == 1, "one candidate per bundle ID: \(c.count)")
+}

@@ -12,8 +12,7 @@ struct SplitEarApp: App {
         .menuBarExtraStyle(.window)
 
         Window("Add App", id: "add-app") {
-            Text("Add app — coming in the next step")
-                .padding()
+            AddAppView(router: router)
         }
         .windowResizability(.contentSize)
     }
