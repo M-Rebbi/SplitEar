@@ -44,6 +44,11 @@ nonisolated enum PickerModel {
         return .ok
     }
 
+    /// The apps to add for a (multi-)selection: supported ones only, in list order.
+    static func selectedApps(_ candidates: [PickerCandidate], selection: Set<String>) -> [RunningAppInfo] {
+        candidates.filter { selection.contains($0.id) && $0.isSupported }.map(\.app)
+    }
+
     static func candidates(running: [RunningAppInfo], added: Set<String>, playing: Set<String>,
                            ownBundleID: String, query: String) -> [PickerCandidate] {
         var seen = Set<String>()

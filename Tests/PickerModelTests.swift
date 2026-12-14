@@ -7,6 +7,7 @@ let pickerModelTests: [(String, () -> Void)] = [
     ("testSafariUnsupported", testSafariUnsupported),
     ("testDedupes", testDedupes),
     ("testChosenAppChecks", testChosenAppChecks),
+    ("testSelectedAppsInListOrder", testSelectedAppsInListOrder),
 ]
 
 private func app(_ id: String, _ name: String) -> RunningAppInfo {
@@ -57,4 +58,11 @@ func testChosenAppChecks() {
     check(v(selfID) == .isSplitEar, "SplitEar itself is rejected (it would mute its own output)")
     check(v("a") == .alreadyAdded, "an app already in the list is reported")
     check(ChosenAppCheck.isSplitEar.message != nil && ChosenAppCheck.ok.message == nil, "messages only for rejections")
+}
+
+func testSelectedAppsInListOrder() {
+    let c = candidates([app("zoom", "Zoom"), app("arc", "Arc"), app("com.apple.Safari", "Safari")])
+    let picked = PickerModel.selectedApps(c, selection: ["zoom", "arc", "com.apple.Safari", "gone"])
+    check(picked.map(\.bundleID) == ["arc", "zoom"],
+          "selected supported apps, in list order, unsupported and stale IDs dropped: \(picked.map(\.bundleID))")
 }
