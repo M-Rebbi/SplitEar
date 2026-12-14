@@ -7,13 +7,17 @@ struct CAError: LocalizedError {
     var errorDescription: String? { "\(what) failed (OSStatus \(status))" }
 }
 
-struct AudioProcess {
+nonisolated struct AudioProcess: Sendable {
     let objectID: AudioObjectID
     let pid: pid_t
     let bundleID: String
     let isRunningOutput: Bool
-    /// Executable file name (from the PID), e.g. "afplay". Used for debug matching.
+    /// Executable file name, e.g. "afplay". Used for debug matching.
     let executable: String
+    /// Full executable path, "" if unknown.
+    let executablePath: String
+    /// Bundle ID of the app this process belongs to (helpers map to their app).
+    let ownerBundleID: String
 }
 
 /// Thin helpers around the Core Audio C API.
@@ -70,20 +74,24 @@ nonisolated enum CA {
         let ids = (try? readIDs(system, kAudioHardwarePropertyProcessObjectList)) ?? []
         return ids.map { id in
             let pid = (try? read(id, kAudioProcessPropertyPID, initial: pid_t(0))) ?? 0
+            let bundleID = (try? readString(id, kAudioProcessPropertyBundleID)) ?? ""
+            let path = executablePath(pid)
             return AudioProcess(
                 objectID: id,
                 pid: pid,
-                bundleID: (try? readString(id, kAudioProcessPropertyBundleID)) ?? "",
+                bundleID: bundleID,
                 isRunningOutput: ((try? read(id, kAudioProcessPropertyIsRunningOutput, initial: UInt32(0))) ?? 0) != 0,
-                executable: executableName(pid)
+                executable: (path as NSString).lastPathComponent,
+                executablePath: path,
+                ownerBundleID: AppOwner.ownerBundleID(executablePath: path, fallback: bundleID)
             )
         }
     }
 
-    static func executableName(_ pid: pid_t) -> String {
+    static func executablePath(_ pid: pid_t) -> String {
         var buf = [CChar](repeating: 0, count: 4096)
         guard pid > 0, proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return "" }
-        return (String(cString: buf) as NSString).lastPathComponent
+        return String(cString: buf)
     }
 
     /// "ch0+ch1+..." channel counts per stream in a scope, for layout diagnostics.

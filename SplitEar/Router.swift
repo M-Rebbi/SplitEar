@@ -114,7 +114,7 @@ final class Router: ObservableObject {
         Log.router.info("restart(force: \(force)) discord=\(restartDiscord) browser=\(restartBrowser) output=\(output) — \(procs.count) audio processes:")
         for p in procs {
             let side = d.contains(p.objectID) ? "DISCORD" : b.contains(p.objectID) ? "BROWSER" : "-"
-            Log.router.info("  obj=\(p.objectID) pid=\(p.pid) runOut=\(p.isRunningOutput) \(side, privacy: .public) bundle=\(p.bundleID, privacy: .public) exe=\(p.executable, privacy: .public)")
+            Log.router.info("  obj=\(p.objectID) pid=\(p.pid) runOut=\(p.isRunningOutput) \(side, privacy: .public) bundle=\(p.bundleID, privacy: .public) owner=\(p.ownerBundleID, privacy: .public) exe=\(p.executable, privacy: .public)")
         }
         lastDiscord = d; lastBrowser = b; lastOutput = output
 
