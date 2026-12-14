@@ -17,11 +17,26 @@ A small macOS menu bar app that sends **each app's sound to the ear you choose**
 
 ## Requirements
 
-- **macOS 26** or later
-- **Xcode 26** to build it (no prebuilt download yet)
+- **macOS 26** or later (Apple silicon or Intel)
 - Headphones, or any stereo output
+- To build it yourself: **Xcode 26**
 
-## Build and run
+## Install
+
+1. Download **SplitEar-x.y.z.zip** from the [latest release](https://github.com/M-Rebbi/SplitEar/releases/latest) and unzip it.
+2. Move **SplitEar.app** to your **Applications** folder.
+3. Open it. macOS will say it *can't verify* SplitEar. That's because SplitEar isn't notarized by Apple: notarization needs a paid Apple Developer account. Click **Done**, then:
+   - Open **System Settings → Privacy & Security**.
+   - Scroll down to the message about SplitEar and click **Open Anyway**, then confirm.
+
+   You only need to do this once.
+4. Click the headphones icon in the menu bar and turn on **Split audio**. When macOS asks to let SplitEar record system audio, click **Allow**. SplitEar needs this to capture and re-route other apps' sound; it doesn't record or save anything.
+
+The release is signed with the same certificate every time, so the permission stays granted when you update to a newer version.
+
+> If you prefer the command line: after moving it to Applications, `xattr -dr com.apple.quarantine /Applications/SplitEar.app` removes the download warning.
+
+## Build from source
 
 SplitEar uses Core Audio *process taps*. macOS only allows them after you grant **System Audio Recording** permission, and it ties that permission to the app's **code signature**. If the app is signed differently on each build (Xcode's "Sign to Run Locally"), macOS silently forgets the permission after every rebuild and SplitEar stops working. Settings still shows it as allowed.
 
