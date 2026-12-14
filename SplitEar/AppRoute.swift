@@ -17,6 +17,16 @@ nonisolated struct AppRoute: Codable, Identifiable, Equatable, Sendable {
 
     /// Centre and full volume: the app is left alone and never tapped.
     var isNeutral: Bool { abs(pan) < 0.01 && volume > 0.99 }
+
+    /// Sliders rarely land exactly on centre / full volume, so values close to
+    /// them snap there. That way dragging "back to the middle" really leaves the
+    /// app untouched (neutral, not tapped).
+    func snapped() -> AppRoute {
+        var r = self
+        if abs(r.pan) < 0.05 { r.pan = 0 }
+        if r.volume > 0.97 { r.volume = 1 }
+        return r
+    }
 }
 
 /// Saves the route list and the master switch in UserDefaults.

@@ -98,12 +98,12 @@ struct AddAppView: View {
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
-        guard let bundle = Bundle(url: url), let id = bundle.bundleIdentifier else {
-            message = "This app can't be added."
-            return
-        }
-        if PickerModel.unsupportedBundleIDs.contains(id) {
-            message = "Safari isn't supported yet."
+        let bundle = Bundle(url: url)
+        let result = PickerModel.checkChosen(bundleID: bundle?.bundleIdentifier,
+                                             added: Set(router.routes.map(\.bundleID)),
+                                             ownBundleID: Bundle.main.bundleIdentifier ?? "")
+        guard result == .ok, let bundle, let id = bundle.bundleIdentifier else {
+            message = result.message
             return
         }
         let name = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)

@@ -84,6 +84,11 @@ final class Router: ObservableObject {
     }
 
     private func routesChanged(from old: [AppRoute]) {
+        let snapped = routes.map { $0.snapped() }
+        if snapped != routes {
+            routes = snapped   // re-enters didSet once with the snapped values
+            return
+        }
         for route in routes {
             engines[route.bundleID]?.set(pan: route.pan, volume: route.volume)
         }

@@ -6,6 +6,7 @@ let appRouteTests: [(String, () -> Void)] = [
     ("testDebugRouteNotSaved", testDebugRouteNotSaved),
     ("testCorruptDataLoadsEmpty", testCorruptDataLoadsEmpty),
     ("testSplitEnabledPersists", testSplitEnabledPersists),
+    ("testSnapsNearCentre", testSnapsNearCentre),
 ]
 
 private func freshDefaults() -> UserDefaults {
@@ -49,4 +50,13 @@ func testSplitEnabledPersists() {
     let d = freshDefaults()
     RouteStore(defaults: d).splitEnabled = true
     check(RouteStore(defaults: d).splitEnabled, "splitEnabled persists")
+}
+
+func testSnapsNearCentre() {
+    // Dragging back to the middle rarely lands on exactly 0 / 1; near enough must count.
+    let near = route("a", pan: 0.04, volume: 0.98).snapped()
+    check(near.pan == 0 && near.volume == 1, "near-centre snaps to neutral: \(near)")
+    check(near.isNeutral, "snapped route is neutral (untapped)")
+    let away = route("a", pan: 0.06, volume: 0.9).snapped()
+    check(away.pan == 0.06 && away.volume == 0.9, "values outside the snap zone are kept: \(away)")
 }

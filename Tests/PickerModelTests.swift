@@ -6,6 +6,7 @@ let pickerModelTests: [(String, () -> Void)] = [
     ("testQueryFilters", testQueryFilters),
     ("testSafariUnsupported", testSafariUnsupported),
     ("testDedupes", testDedupes),
+    ("testChosenAppChecks", testChosenAppChecks),
 ]
 
 private func app(_ id: String, _ name: String) -> RunningAppInfo {
@@ -44,4 +45,16 @@ func testSafariUnsupported() {
 func testDedupes() {
     let c = candidates([app("a", "A"), app("a", "A")])
     check(c.count == 1, "one candidate per bundle ID: \(c.count)")
+}
+
+func testChosenAppChecks() {
+    func v(_ id: String?) -> ChosenAppCheck {
+        PickerModel.checkChosen(bundleID: id, added: ["a"], ownBundleID: selfID)
+    }
+    check(v("b") == .ok, "a new app is accepted")
+    check(v(nil) == .noBundleID, "an app without a bundle ID is rejected")
+    check(v("com.apple.Safari") == .unsupported, "Safari is rejected")
+    check(v(selfID) == .isSplitEar, "SplitEar itself is rejected (it would mute its own output)")
+    check(v("a") == .alreadyAdded, "an app already in the list is reported")
+    check(ChosenAppCheck.isSplitEar.message != nil && ChosenAppCheck.ok.message == nil, "messages only for rejections")
 }
