@@ -124,4 +124,4 @@ The log then shows the tapped level and the level of each output channel once pe
 
 ## License
 
-MIT (license file coming soon).
+MIT. See [LICENSE](LICENSE).
