@@ -13,7 +13,7 @@ func check(_ condition: Bool, _ message: String,
     }
 }
 
-let allTests: [(String, () -> Void)] = appRouteTests + appOwnerTests
+let allTests: [(String, () -> Void)] = appRouteTests + appOwnerTests + routePlannerTests
 
 @main
 struct TestRunner {
