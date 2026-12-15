@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="SplitEar/Assets.xcassets/AppIcon.appiconset/icon_256.png" width="128" alt="SplitEar app icon">
+</p>
+
 # SplitEar
 
 A small macOS menu bar app that sends **each app's sound to the ear you choose**. Put a call in your right ear and music in your left, or give any app its own left/right balance and volume.
