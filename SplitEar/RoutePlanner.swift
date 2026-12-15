@@ -55,3 +55,25 @@ nonisolated enum RoutePlanner {
         return plan
     }
 }
+
+/// Why each app's engine failed to start, by bundle ID.
+nonisolated struct StartErrors: Equatable, Sendable {
+    private var byApp: [String: String] = [:]
+
+    /// Stores the result of a start attempt; nil means it worked.
+    mutating func record(_ error: String?, for bundleID: String) {
+        byApp[bundleID] = error
+    }
+
+    /// Drops errors for apps that no longer need an engine (removed, neutral or quit).
+    /// A failed app isn't running, so while it is still wanted it is in `plan.start`.
+    mutating func prune(for plan: RoutePlan) {
+        let wanted = Set(plan.start.map(\.bundleID))
+        byApp = byApp.filter { wanted.contains($0.key) }
+    }
+
+    /// Text for the status line, or nil if nothing is wrong.
+    var message: String? {
+        byApp.isEmpty ? nil : byApp.sorted { $0.key < $1.key }.map(\.value).joined(separator: "\n")
+    }
+}

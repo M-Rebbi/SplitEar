@@ -1,3 +1,4 @@
+import AppKit
 import CoreAudio
 import os
 import Foundation
@@ -27,7 +28,7 @@ final class Router: ObservableObject {
         }
     }
 
-    private let store = RouteStore()
+    private let store: RouteStore
     /// All Core Audio setup/teardown runs here, never on the main thread: the first
     /// tap triggers the system permission prompt, which blocks the calling thread.
     /// Being serial also keeps start/stop/logStats calls on an engine in order.
@@ -38,7 +39,7 @@ final class Router: ObservableObject {
     private var lastOutput = CA.unknown
     /// Bumped on every refresh/stop so a late result from an older run is ignored.
     private var generation = 0
-    private var lastError: String?
+    private var startErrors = StartErrors()
     /// True from switching on until the first engine start finishes (it may wait on
     /// the permission prompt).
     private var isStarting = false
@@ -46,8 +47,9 @@ final class Router: ObservableObject {
     private var pendingSave: Task<Void, Never>?
     private var statsTimer: Timer?
 
-    init() {
-        routes = store.load()   // didSet doesn't run in init, so this doesn't re-save
+    init(store: RouteStore = RouteStore()) {
+        self.store = store
+        var routes = store.load()
         // Debug launch arguments, e.g.
         //   open SplitEar.app --args -SplitEarAutoEnable YES -SplitEarDebugProcess afplay
         // DebugProcess adds a temporary, unsaved route that taps processes with that
@@ -57,16 +59,27 @@ final class Router: ObservableObject {
             routes.append(AppRoute(bundleID: "debug.\(exe)", name: exe, appPath: "",
                                    pan: -1, volume: 1, matchExecutable: exe))
         }
+        // Set the wrapper directly: assigning to a @Published property runs its didSet
+        // even in init, which would re-save the list on every launch.
+        _routes = Published(initialValue: routes)
         listen(kAudioHardwarePropertyProcessObjectList)   // apps start/stop audio
         listen(kAudioHardwarePropertyDefaultOutputDevice) // headphones (dis)connected
+
+        // Quitting would otherwise drop a change still waiting in `scheduleSave`.
+        // queue: nil runs the block right away on the posting (main) thread.
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification, object: nil, queue: nil
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.savePendingChanges() }
+        }
 
         statsTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             // Scheduled on the main run loop, so we are already on the main actor.
             MainActor.assumeIsolated { self?.tick() }
         }
-        Log.router.info("launched; \(self.routes.count) routes; debugProcess=\(debugProcess ?? "-", privacy: .public)")
+        Log.router.info("launched; \(routes.count) routes; debugProcess=\(debugProcess ?? "-", privacy: .public)")
         if store.splitEnabled || UserDefaults.standard.bool(forKey: "SplitEarAutoEnable") {
-            // didSet does not fire for assignments inside init, so defer it.
+            // Deferred so init returns before any audio work starts.
             Task { @MainActor in self.enabled = true }
         }
         updatePlaying()
@@ -107,8 +120,17 @@ final class Router: ObservableObject {
         pendingSave = Task {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
-            store.save(routes)
+            savePendingChanges()
         }
+    }
+
+    /// Writes the routes now if a delayed save is waiting. Does nothing otherwise, so
+    /// quitting without changes never overwrites a saved list that couldn't be read.
+    private func savePendingChanges() {
+        guard let pending = pendingSave else { return }
+        pending.cancel()
+        pendingSave = nil
+        store.save(routes)
     }
 
     // MARK: - Engines
@@ -138,6 +160,7 @@ final class Router: ObservableObject {
                                      running: running, lastOutput: lastOutput, force: force)
         playing = plan.playing
         lastOutput = output
+        startErrors.prune(for: plan)
         guard !plan.start.isEmpty || !plan.stop.isEmpty else {
             Log.router.debug("refresh: nothing to change")
             updateStatus()
@@ -169,14 +192,10 @@ final class Router: ObservableObject {
         if force { isStarting = true; updateStatus() }
         engineQueue.async {
             for engine in toStop { engine.stop() }
-            var failures: [(EngineRequest, String)] = []
-            for (engine, request) in toStart {
-                if let error = Self.start(engine, request.processes, output) {
-                    failures.append((request, error))
-                }
+            let results = toStart.map { engine, request in
+                (request, Self.start(engine, request.processes, output))
             }
-            let result = failures
-            Task { @MainActor [weak self] in self?.finishRefresh(gen: gen, failures: result) }
+            Task { @MainActor [weak self] in self?.finishRefresh(gen: gen, results: results) }
         }
     }
 
@@ -193,15 +212,16 @@ final class Router: ObservableObject {
         }
     }
 
-    private func finishRefresh(gen: Int, failures: [(EngineRequest, String)]) {
-        // A failed engine isn't running: forget its process set (unless a newer refresh
-        // already replaced it) so the next change retries it.
-        for (request, _) in failures where running[request.bundleID] == request.processes {
-            running[request.bundleID] = nil
+    private func finishRefresh(gen: Int, results: [(EngineRequest, String?)]) {
+        // Skip results a newer refresh already replaced.
+        for (request, error) in results where running[request.bundleID] == request.processes {
+            startErrors.record(error, for: request.bundleID)
+            // A failed engine isn't running: forget its process set so the next
+            // change retries it.
+            if error != nil { running[request.bundleID] = nil }
         }
         guard gen == generation, enabled else { return }   // superseded or switched off
         isStarting = false
-        lastError = failures.isEmpty ? nil : failures.map(\.1).joined(separator: "\n")
         updateStatus()
     }
 
@@ -212,7 +232,7 @@ final class Router: ObservableObject {
         engines = [:]
         running = [:]
         lastOutput = CA.unknown
-        lastError = nil
+        startErrors = StartErrors()
         isStarting = false
         engineQueue.async { all.forEach { $0.stop() } }
         updateStatus()
@@ -238,8 +258,8 @@ final class Router: ObservableObject {
             status = "Off"
         } else if isStarting {
             status = "Starting… (allow audio access if macOS asks)"
-        } else if let lastError {
-            status = lastError
+        } else if let message = startErrors.message {
+            status = message
         } else {
             status = "On · \(playing.count) of \(routes.count) apps playing"
         }

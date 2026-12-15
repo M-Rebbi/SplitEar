@@ -13,6 +13,11 @@ let routePlannerTests: [(String, () -> Void)] = [
     ("testOnlyChangedRouteRestarts", testOnlyChangedRouteRestarts),
     ("testPlaying", testPlaying),
     ("testDebugRouteMatchesExecutable", testDebugRouteMatchesExecutable),
+    ("testErrorClearsWhenRouteRemoved", testErrorClearsWhenRouteRemoved),
+    ("testErrorClearsWhenNeutral", testErrorClearsWhenNeutral),
+    ("testErrorClearsWhenAppQuits", testErrorClearsWhenAppQuits),
+    ("testErrorKeptWhileStillWanted", testErrorKeptWhileStillWanted),
+    ("testErrorClearsAfterSuccessfulRetry", testErrorClearsAfterSuccessfulRetry),
 ]
 
 private func proc(_ id: AudioObjectID, owner: String, playing: Bool = true, exe: String = "x") -> AudioProcess {
@@ -91,4 +96,46 @@ func testDebugRouteMatchesExecutable() {
     let debug = AppRoute(bundleID: "debug.afplay", name: "afplay", appPath: "", pan: -1, matchExecutable: "afplay")
     let p = plan([debug], [proc(5, owner: "", exe: "afplay")])
     check(p.start == [EngineRequest(bundleID: "debug.afplay", processes: [5])], "matches by executable: \(p.start)")
+}
+
+// A failed app has no `running` entry, so the planner has nothing to stop for it.
+// Its error must still go away once the app no longer needs an engine.
+
+private func errorsAfterFailure() -> StartErrors {
+    var errors = StartErrors()
+    errors.record("a failed", for: "a")
+    return errors
+}
+
+func testErrorClearsWhenRouteRemoved() {
+    var errors = errorsAfterFailure()
+    errors.prune(for: plan([b], [proc(10, owner: "a"), proc(20, owner: "b")], running: ["b": [20]]))
+    check(errors.message == nil, "removed app's error is gone: \(errors)")
+}
+
+func testErrorClearsWhenNeutral() {
+    var errors = errorsAfterFailure()
+    var neutral = a
+    neutral.pan = 0
+    errors.prune(for: plan([neutral], [proc(10, owner: "a")]))
+    check(errors.message == nil, "neutral app's error is gone: \(errors)")
+}
+
+func testErrorClearsWhenAppQuits() {
+    var errors = errorsAfterFailure()
+    errors.prune(for: plan([a], []))
+    check(errors.message == nil, "quit app's error is gone: \(errors)")
+}
+
+func testErrorKeptWhileStillWanted() {
+    var errors = errorsAfterFailure()
+    errors.prune(for: plan([a], [proc(10, owner: "a")]))
+    check(errors.message == "a failed", "error stays until the retry succeeds: \(errors)")
+}
+
+func testErrorClearsAfterSuccessfulRetry() {
+    var errors = errorsAfterFailure()
+    errors.record("b failed", for: "b")
+    errors.record(nil, for: "a")
+    check(errors.message == "b failed", "only the app that started is cleared: \(errors)")
 }
