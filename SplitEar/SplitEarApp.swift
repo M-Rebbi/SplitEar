@@ -103,7 +103,9 @@ struct RouteRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                AppIcon(path: route.appPath)
+                AppIcon(path: route.currentPath {
+                    NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)?.path
+                })
                 Text(route.name).font(.subheadline.bold())
                 if !isPlaying {
                     Text("not playing").font(.caption).foregroundStyle(.secondary)

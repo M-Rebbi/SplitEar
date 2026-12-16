@@ -18,6 +18,13 @@ nonisolated struct AppRoute: Codable, Identifiable, Equatable, Sendable {
     /// Centre and full volume: the app is left alone and never tapped.
     var isNeutral: Bool { abs(pan) < 0.01 && volume > 0.99 }
 
+    /// Where the app is now, for its icon; "" if it can't be found. Some apps move when
+    /// they update (Discord's folder is named after its version), so if the saved path
+    /// is gone, `lookup` finds the app by bundle ID.
+    func currentPath(lookup: (String) -> String?) -> String {
+        FileManager.default.fileExists(atPath: appPath) ? appPath : lookup(bundleID) ?? ""
+    }
+
     /// Sliders rarely land exactly on centre / full volume, so values close to
     /// them snap there. That way dragging "back to the middle" really leaves the
     /// app untouched (neutral, not tapped).

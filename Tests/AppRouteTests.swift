@@ -7,6 +7,9 @@ let appRouteTests: [(String, () -> Void)] = [
     ("testCorruptDataLoadsEmpty", testCorruptDataLoadsEmpty),
     ("testSplitEnabledPersists", testSplitEnabledPersists),
     ("testSnapsNearCentre", testSnapsNearCentre),
+    ("testPathKeptWhileAppIsThere", testPathKeptWhileAppIsThere),
+    ("testMovedAppIsLookedUp", testMovedAppIsLookedUp),
+    ("testMissingAppHasNoPath", testMissingAppHasNoPath),
 ]
 
 private func freshDefaults() -> UserDefaults {
@@ -59,4 +62,22 @@ func testSnapsNearCentre() {
     check(near.isNeutral, "snapped route is neutral (untapped)")
     let away = route("a", pan: 0.06, volume: 0.9).snapped()
     check(away.pan == 0.06 && away.volume == 0.9, "values outside the snap zone are kept: \(away)")
+}
+
+func testPathKeptWhileAppIsThere() {
+    let here = AppRoute(bundleID: "a", name: "A", appPath: NSTemporaryDirectory())
+    let path = here.currentPath { _ in "/other/A.app" }
+    check(path == NSTemporaryDirectory(), "got \(path)")
+}
+
+func testMovedAppIsLookedUp() {
+    let moved = AppRoute(bundleID: "a", name: "A", appPath: "/no/such/app-1/A.app")
+    let path = moved.currentPath { $0 == "a" ? "/app-2/A.app" : nil }
+    check(path == "/app-2/A.app", "got \(path)")
+}
+
+func testMissingAppHasNoPath() {
+    let gone = AppRoute(bundleID: "a", name: "A", appPath: "/no/such/A.app")
+    let path = gone.currentPath { _ in nil }
+    check(path.isEmpty, "got \(path)")
 }
