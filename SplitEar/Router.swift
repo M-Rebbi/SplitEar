@@ -27,6 +27,14 @@ final class Router: ObservableObject {
             if status != oldValue { Log.router.info("status: \(self.status, privacy: .public)") }
         }
     }
+    /// Set while a Bluetooth headset is mono because its microphone is in use.
+    @Published private(set) var headsetWarning = HeadsetWarning.none {
+        didSet {
+            if headsetWarning != oldValue {
+                Log.router.info("headset warning: \(String(describing: self.headsetWarning), privacy: .public)")
+            }
+        }
+    }
 
     private let store: RouteStore
     /// All Core Audio setup/teardown runs here, never on the main thread: the first
@@ -46,6 +54,8 @@ final class Router: ObservableObject {
     private var pendingRefresh: Task<Void, Never>?
     private var pendingSave: Task<Void, Never>?
     private var statsTimer: Timer?
+    private var micSwitchedAt: Date?
+    private var micSwitchFailed = false
 
     init(store: RouteStore = RouteStore()) {
         self.store = store
@@ -236,6 +246,39 @@ final class Router: ObservableObject {
         isStarting = false
         engineQueue.async { all.forEach { $0.stop() } }
         updateStatus()
+        updateHeadsetWarning()
+    }
+
+    // MARK: - Headset microphone
+
+    /// Makes the Mac's own microphone the default input, so a Bluetooth headset can
+    /// go back to stereo. Apps set to a specific microphone ignore this.
+    func useBuiltInMic() {
+        do {
+            guard let mic = CA.builtInMic() else { throw CAError(status: -1, what: "Find built-in microphone") }
+            try CA.setDefaultInput(mic)
+            micSwitchedAt = Date()
+        } catch {
+            Log.router.error("mic switch failed: \(error.localizedDescription, privacy: .public)")
+            micSwitchFailed = true
+        }
+        updateHeadsetWarning()
+    }
+
+    /// Runs every second: the headset keeps its device ID when it changes between
+    /// stereo and mono, so the default-output listener doesn't fire.
+    private func updateHeadsetWarning() {
+        var warning = HeadsetWarning.none
+        if enabled, routes.contains(where: { !$0.isNeutral }) {
+            warning = .current(CA.headsetState(output: CA.defaultOutputDevice()),
+                               secondsSinceSwitch: micSwitchedAt.map { Date().timeIntervalSince($0) },
+                               switchFailed: micSwitchFailed)
+        }
+        if warning == .none {
+            micSwitchedAt = nil
+            micSwitchFailed = false
+        }
+        if warning != headsetWarning { headsetWarning = warning }
     }
 
     // MARK: - Status
@@ -244,6 +287,7 @@ final class Router: ObservableObject {
         let all = Array(engines.values)
         engineQueue.async { all.forEach { $0.logStats() } }
         updatePlaying()
+        updateHeadsetWarning()
     }
 
     private func updatePlaying() {

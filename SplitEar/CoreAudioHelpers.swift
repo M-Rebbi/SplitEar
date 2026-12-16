@@ -1,3 +1,4 @@
+import AppKit
 import CoreAudio
 import Foundation
 
@@ -67,6 +68,75 @@ nonisolated enum CA {
 
     static func defaultOutputDevice() -> AudioObjectID {
         (try? read(system, kAudioHardwarePropertyDefaultOutputDevice, initial: unknown)) ?? unknown
+    }
+
+    // MARK: - Headset microphone
+
+    static func isBluetooth(_ device: AudioObjectID) -> Bool {
+        let type = transport(device)
+        return type == kAudioDeviceTransportTypeBluetooth || type == kAudioDeviceTransportTypeBluetoothLE
+    }
+
+    private static func transport(_ device: AudioObjectID) -> UInt32 {
+        (try? read(device, kAudioDevicePropertyTransportType, initial: UInt32(0))) ?? 0
+    }
+
+    /// Total channels over all of the device's streams in a scope.
+    static func channelCount(_ device: AudioObjectID, scope: AudioObjectPropertyScope) -> Int {
+        let streams = (try? readIDs(device, kAudioDevicePropertyStreams, scope: scope)) ?? []
+        return streams.reduce(0) { total, stream in
+            let format = try? read(stream, kAudioStreamPropertyVirtualFormat, initial: AudioStreamBasicDescription())
+            return total + Int(format?.mChannelsPerFrame ?? 0)
+        }
+    }
+
+    private static func inputDevices() -> [AudioObjectID] {
+        ((try? readIDs(system, kAudioHardwarePropertyDevices)) ?? [])
+            .filter { channelCount($0, scope: kAudioObjectPropertyScopeInput) > 0 }
+    }
+
+    /// The Mac's own microphone, or nil if it has none.
+    static func builtInMic() -> AudioObjectID? {
+        inputDevices().first { transport($0) == kAudioDeviceTransportTypeBuiltIn }
+    }
+
+    static func headsetState(output: AudioObjectID) -> HeadsetState {
+        var state = HeadsetState()
+        state.outputIsBluetooth = isBluetooth(output)
+        // The rest only matters for Bluetooth, so skip the reads otherwise.
+        guard state.outputIsBluetooth else { return state }
+        state.outputChannels = channelCount(output, scope: kAudioObjectPropertyScopeOutput)
+        guard state.outputChannels == 1 else { return state }
+        // A headset's mic is a separate device from its speakers.
+        state.bluetoothMicInUse = inputDevices().contains {
+            isBluetooth($0) && ((try? read($0, kAudioDevicePropertyDeviceIsRunningSomewhere, initial: UInt32(0))) ?? 0) != 0
+        }
+        let input = (try? read(system, kAudioHardwarePropertyDefaultInputDevice, initial: unknown)) ?? unknown
+        state.defaultInputIsBluetooth = isBluetooth(input)
+        state.builtInMic = builtInMic().flatMap { try? readString($0, kAudioObjectPropertyName) }
+        if state.bluetoothMicInUse { state.micApp = bluetoothMicApp() }
+        return state
+    }
+
+    /// Name of an app recording from a Bluetooth microphone. Nil if there is none, or
+    /// if a system service records on the app's behalf.
+    private static func bluetoothMicApp() -> String? {
+        audioProcesses().lazy
+            .filter { process in
+                let inputs = (try? readIDs(process.objectID, kAudioProcessPropertyDevices,
+                                           scope: kAudioObjectPropertyScopeInput)) ?? []
+                let recording = (try? read(process.objectID, kAudioProcessPropertyIsRunningInput, initial: UInt32(0))) ?? 0
+                return recording != 0 && inputs.contains(where: isBluetooth)
+            }
+            .compactMap { NSRunningApplication.runningApplications(withBundleIdentifier: $0.ownerBundleID).first?.localizedName }
+            .first
+    }
+
+    static func setDefaultInput(_ device: AudioObjectID) throws {
+        var addr = address(kAudioHardwarePropertyDefaultInputDevice)
+        var id = device
+        try check(AudioObjectSetPropertyData(system, &addr, 0, nil, UInt32(MemoryLayout<AudioObjectID>.size), &id),
+                  "Change microphone")
     }
 
     /// Every process Core Audio currently knows about as an audio client.

@@ -11,6 +11,8 @@ A small macOS menu bar app that sends **each app's sound to the ear you choose**
   <img src="docs/add-app-window.png" width="300" alt="Add App window">
 </p>
 
+> **Using a Bluetooth headset in calls?** Use a different microphone, such as your Mac's built-in one. While the headset's own mic is in use, its sound is mono and can't be split. SplitEar tells you when this happens. [More details](#known-limitations)
+
 ## Features
 
 - You choose which apps to control. Each one gets a **left ↔ right** slider and a **volume** slider.
@@ -90,7 +92,7 @@ An app that isn't playing anything right now is shown dimmed ("not playing"). It
 
 ## Known limitations
 
-- **Bluetooth headset microphone: both ears.** If your Bluetooth headphones are also your microphone (for example in a Discord or Zoom call), macOS switches them to *headset mode*, which is **mono**: both ears get the same sound and no app can split it. Fix: choose your Mac's built-in microphone as the input, in the call app's settings and in **System Settings → Sound → Input**.
+- **Bluetooth headset microphone: both ears.** If your Bluetooth headphones are also your microphone (for example in a Discord or Zoom call), macOS switches them to *headset mode*, which is **mono**: both ears get the same sound and no app can split it. SplitEar shows a warning when this happens. If the headset is your Mac's default microphone and your Mac has a built-in one, a button switches the default to the built-in mic. If the call app is set to the headset mic specifically, choose another mic in that app's settings.
 - **Safari isn't supported** (it's shown greyed out). Safari's sound is played by a shared macOS WebKit process, not by Safari itself, so SplitEar can't tell it apart from other apps. Other apps that use WebKit for sound, such as Mail or apps built on web views, may not work for the same reason. Tested with Dia and Discord. Other Chromium-based browsers (Chrome, Brave, Edge, Arc), Firefox and Electron apps play sound from helpers inside their own bundle and should work the same way. Reports are welcome.
 - **Apps inside another app's bundle** (such as Simulator, which lives inside Xcode) are treated as the outer app.
 - When an app starts or stops an audio helper process, its routing is rebuilt, which can cause a very short gap in that app's sound.
@@ -113,6 +115,7 @@ Source layout (`SplitEar/`):
 | `RouteEngine.swift` | One tap + aggregate device + render callback per app |
 | `Router.swift` | Keeps the right engines running; owns the app list |
 | `RoutePlanner.swift` | Pure logic: which engines to start or stop |
+| `HeadsetWarning.swift` | Pure logic: what to show when a headset's mic makes it mono |
 | `AppOwner.swift` | Maps a process to the app that owns it (by bundle path) |
 | `AppRoute.swift` | The saved list (`UserDefaults`) |
 | `PickerModel.swift`, `AddAppView.swift` | The Add app window |

@@ -51,6 +51,10 @@ struct ContentView: View {
                     .frame(maxWidth: .infinity)
             }
 
+            if router.headsetWarning != .none {
+                HeadsetWarningView(warning: router.headsetWarning, onUseBuiltInMic: router.useBuiltInMic)
+            }
+
             Text(router.status)
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -61,6 +65,32 @@ struct ContentView: View {
         }
         .padding()
         .frame(width: 300)
+    }
+}
+
+/// Explains why a Bluetooth headset can't be split, with a fix when there is one.
+struct HeadsetWarningView: View {
+    let warning: HeadsetWarning
+    let onUseBuiltInMic: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("Your headset mic is in use, so sound is mono and can't be split.",
+                  systemImage: "exclamationmark.triangle.fill")
+            switch warning {
+            case .none:
+                EmptyView()
+            case .offerMic(let name):
+                Button("Use \(name)", action: onUseBuiltInMic)
+                    .help("Changes your Mac's default microphone")
+            case .switching:
+                Text("Switching microphone…").foregroundStyle(.secondary)
+            case .chooseInApp:
+                Text(warning.appInstruction ?? "")
+            }
+        }
+        .font(.caption)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
