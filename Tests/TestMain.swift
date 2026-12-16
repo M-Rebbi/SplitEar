@@ -13,6 +13,18 @@ func check(_ condition: Bool, _ message: String,
     }
 }
 
+/// Settings kept in memory. A real suite would leave a file in ~/Library/Preferences
+/// for every test. Overrides only the methods `RouteStore` uses.
+final class MemoryDefaults: UserDefaults {
+    private var values: [String: Any] = [:]
+    override func data(forKey key: String) -> Data? { values[key] as? Data }
+    override func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func set(_ value: Bool, forKey key: String) { values[key] = value }
+}
+
+func freshDefaults() -> UserDefaults { MemoryDefaults(suiteName: nil)! }
+
 let allTests: [(String, () -> Void)] = appRouteTests + appOwnerTests + routePlannerTests + pickerModelTests + routerTests + headsetWarningTests
 
 @main

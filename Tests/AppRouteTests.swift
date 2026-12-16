@@ -12,10 +12,6 @@ let appRouteTests: [(String, () -> Void)] = [
     ("testMissingAppHasNoPath", testMissingAppHasNoPath),
 ]
 
-private func freshDefaults() -> UserDefaults {
-    UserDefaults(suiteName: "splitear.tests.\(UUID().uuidString)")!
-}
-
 private func route(_ id: String, pan: Float = 0, volume: Float = 1) -> AppRoute {
     AppRoute(bundleID: id, name: id, appPath: "/Applications/\(id).app", pan: pan, volume: volume)
 }

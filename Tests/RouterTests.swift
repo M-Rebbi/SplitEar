@@ -5,10 +5,6 @@ let routerTests: [(String, () -> Void)] = [
     ("testQuitWithoutChangesDoesNotSave", testQuitWithoutChangesDoesNotSave),
 ]
 
-private func freshDefaults() -> UserDefaults {
-    UserDefaults(suiteName: "splitear.tests.\(UUID().uuidString)")!
-}
-
 private func postQuit() {
     NotificationCenter.default.post(name: NSApplication.willTerminateNotification, object: nil)
 }
